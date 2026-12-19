@@ -10,8 +10,8 @@ using System.Windows.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("日常清单")]
 [assembly: System.Reflection.AssemblyProduct("DailyPaperList")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace DailyPaper {
     class Program {
@@ -59,9 +59,33 @@ namespace DailyPaper {
             }
             var now=DateTime.Today;
             s.book.RefreshHour=0;s.RefreshClock(now.AddHours(12));
-            Check(s.book.Items.Count==0,"empty first launch");
-            foreach(var name in new[]{"砍树","浇花","种田","检查订单","记录足迹","准备送礼","旅行计划","学习做菜","逛街市"})
-                s.book.Add(name,now,true);
+            var expected=new[]{"沐雪季每日足迹","星海旅行","星订单","浇水","种田",
+                               "友邻打招呼+送礼","做菜熟练度","砍树","星空街市"};
+            Check(s.book.Items.Select(t=>t.Name).SequenceEqual(expected),"first launch names and order");
+            Check(s.book.Items.All(t=>t.Daily && t.Icon!=null && t.Checks.Count==0 &&
+                t.Alarm==null && !t.Notified && !t.Important),"only unchecked daily items without reminders");
+            var earlyStart=Book.FirstRun(now.AddHours(2));
+            Check(earlyStart.Items.All(t=>t.Date==now.AddDays(-1)) &&
+                  Book.FirstRun(now.AddHours(6)).Items.All(t=>t.Date==now),"first launch before and after refresh");
+            Check(earlyStart.Items.Concat(s.book.Items).Select(t=>t.Id).Distinct().Count()==18,
+                  "independent IDs for each installation");
+            Check(db.Load().Items.Select(t=>t.Id).SequenceEqual(s.book.Items.Select(t=>t.Id)),
+                  "no duplicate defaults on reload");
+            var customized=new Store(Path.Combine(db.Dir,"customized"));
+            var copy=customized.Load();
+            copy.Items.RemoveAt(0);
+            copy.Items[0].Edit("自定义日常",true,now,now);
+            copy.Add("一次性示例",now,false);
+            customized.Save(copy);
+            var saved=customized.Load();
+            Check(saved.Items.Count==9 && saved.Items[0].Name=="自定义日常" && !saved.Items.Last().Daily &&
+                saved.Items.All(t=>t.Name!=expected[0]),"renames, deletions and one-offs persist");
+            saved.Items.Clear();
+            customized.Save(saved);
+            Check(customized.Load().Items.Count==0,"deleting all defaults stays empty");
+            var backupOnly=new Store(Path.Combine(db.Dir,"backup-only"));
+            File.WriteAllText(backupOnly.FileName+".bak","{\"Items\":[],\"DayOrder\":[]}");
+            Check(backupOnly.Load().Items.Count==0,"recover backup instead of seeding");
             s.Save();
             s.RenderSheet();
             var seasons=new Canvas{Width=716,Height=292,Background=Art.Color("F2F7F5")};
@@ -117,7 +141,7 @@ namespace DailyPaper {
             s.input.Clear();
             Garden("empty-day",12,0);
             Preview("today");
-            Check(s.book.Items.Count==9 && s.book.Items.All(t=>t.Icon!=null),"demo icons");
+            Check(s.book.Items.Count==9 && s.book.Items.All(t=>t.Icon!=null),"default icons");
             Check(Sheet.IsUtility(s),"excluded from Alt+Tab");
             var legacy=new Store(Path.Combine(db.Dir,"migration"));
             var oldBook=new Book();
@@ -132,9 +156,9 @@ namespace DailyPaper {
                 !string.IsNullOrEmpty(after.Items.Single().Id) && after.Items.Single().Icon=="water",
                 "existing list icon migration");
             Check(File.ReadAllBytes(legacy.FileName+".bak").SequenceEqual(before),"legacy backup intact");
-            var tree=s.book.Items[0];
-            s.Toggle(tree);
-            Check(tree.Done(now)&&!tree.Done(now.AddDays(1)),"independent daily checks");
+            var firstDaily=s.book.Items[0];
+            s.Toggle(firstDaily);
+            Check(firstDaily.Done(now)&&!firstDaily.Done(now.AddDays(1)),"independent daily checks");
             s.Go(now.AddDays(1));s.input.Text="买鸡蛋";s.Submit();
             var egg=s.book.Items.Last();
             Check(!egg.Visible(now,now)&&egg.Visible(now.AddDays(1),now),"tomorrow");
@@ -144,9 +168,9 @@ namespace DailyPaper {
             s.Go(now);s.input.Text="完成这周的作业";s.Submit();
             s.Toggle(s.book.Items[1]);
             Preview("personal");
-            s.editing=tree;s.RenderSheet();Preview("edit");
-            s.Remove(tree);Check(!s.book.Items.Contains(tree),"delete");
-            s.Undo();Check(s.book.Items[0]==tree&&tree.Done(now),"undo and order");
+            s.editing=firstDaily;s.RenderSheet();Preview("edit");
+            s.Remove(firstDaily);Check(!s.book.Items.Contains(firstDaily),"delete");
+            s.Undo();Check(s.book.Items[0]==firstDaily&&firstDaily.Done(now),"undo and order");
             egg.Edit("牛奶和鸡蛋",false,now.AddDays(3),now.AddDays(1));s.Save();
             var again=db.Load();
             Check(again.Items[0].Done(now)&&again.Items[9].Name=="牛奶和鸡蛋"&&again.Items[9].Date==now.AddDays(3),"restart and reschedule");
@@ -169,13 +193,13 @@ namespace DailyPaper {
             past.SetOptions(true,"15:30");s.Remind();
             Check(past.Notified && Sheet.IsUtility(s.noticeWindow) && !db.Load().Items.Last().Due(now),"one alert, no Alt+Tab, persisted");
             s.noticeWindow.Close();
-            tree.SetOptions(true,"12:00");
-            Check(!tree.Important && !tree.Due(now.AddDays(1)),"no daily alert or star");
+            firstDaily.SetOptions(true,"12:00");
+            Check(!firstDaily.Important && !firstDaily.Due(now.AddDays(1)),"no daily alert or star");
             Check(!new Sheet.Plan(now,false){Alarm=true,Time="24:63"}.Valid(),"time validation");
-            s.book.Reorder(tree,4,now,now);
-            Check(db.Load().Items.First().Name=="砍树","isolated changes");
+            s.book.Reorder(firstDaily,4,now,now);
+            Check(db.Load().Items.First().Name==expected[0],"isolated changes");
             s.Save();
-            Check(db.Load().ForDay(now.AddDays(1),now).Where(t=>t.Daily).ElementAt(4).Name=="砍树","daily order survives date and restart");
+            Check(db.Load().ForDay(now.AddDays(1),now).Where(t=>t.Daily).ElementAt(4).Name==expected[0],"daily order survives date and restart");
             var x=s.book.Add("A",now.AddDays(-1),false);
             var y=s.book.Add("B",now.AddDays(-1),false);
             s.book.Reorder(y,0,now,now);s.Save();

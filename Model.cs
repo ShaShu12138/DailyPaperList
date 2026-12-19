@@ -106,6 +106,17 @@ namespace DailyPaper {
                 for(int i=0;i<group.Count;i++)Items[indices[i]]=group[i];
             }
         }
+        // Create fresh IDs and empty check histories, only for a new store.
+        public static Book FirstRun(DateTime now) {
+            var book = new Book();
+            var start = book.CycleDate(now);
+            foreach (var name in new[] {
+                "沐雪季每日足迹", "星海旅行", "星订单", "浇水", "种田",
+                "友邻打招呼+送礼", "做菜熟练度", "砍树", "星空街市"
+            }) book.Add(name, start, true);
+            return book;
+        }
+
         public double Y = -1, X = -1;
         public string Display;
         public Todo Add(string name, DateTime day, bool daily, string icon = null) {
@@ -135,7 +146,7 @@ namespace DailyPaper {
         }
         public Book Load() {
             if (!File.Exists(FileName) && !File.Exists(FileName+".bak")) {
-                var b = new Book();
+                var b = Book.FirstRun(DateTime.Now);
                 Save(b);
                 return b;
             }
